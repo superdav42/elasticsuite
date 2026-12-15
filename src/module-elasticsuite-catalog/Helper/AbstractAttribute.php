@@ -32,6 +32,11 @@ use Smile\ElasticsuiteCore\Api\Index\Mapping\FieldInterface;
 abstract class AbstractAttribute extends Mapping
 {
     /**
+     * Maximum number of option texts kept in memory (all stores and attributes together).
+     */
+    private const OPTION_TEXT_CACHE_MAX_ENTRIES = 10000;
+
+    /**
      * @var \Magento\Catalog\Model\ResourceModel\Eav\AttributeFactory
      */
     private $attributeFactory;
@@ -60,6 +65,13 @@ abstract class AbstractAttribute extends Mapping
      * @var array
      */
     private $attributeOptionTextCache = [];
+
+    /**
+     * Number of entries currently held in {@see self::$attributeOptionTextCache}.
+     *
+     * @var integer
+     */
+    private $attributeOptionTextCacheSize = 0;
 
     /**
      * @var array
@@ -318,7 +330,15 @@ abstract class AbstractAttribute extends Mapping
             $this->attributeOptionTextCache[$storeId][$attributeId] = [];
         }
 
-        if (!isset($this->attributeOptionTextCache[$storeId][$attributeId][$optionId])) {
+        if (!array_key_exists($optionId, $this->attributeOptionTextCache[$storeId][$attributeId])) {
+            // The cache is keyed by store, attribute and option. With attributes having tens of thousands of options
+            // and many store views it grows without limit during a long CLI run (cron indexing), so it is flushed
+            // when it gets too large. A flush only costs a few extra lookups.
+            if ($this->attributeOptionTextCacheSize >= self::OPTION_TEXT_CACHE_MAX_ENTRIES) {
+                $this->attributeOptionTextCache     = [$storeId => [$attributeId => []]];
+                $this->attributeOptionTextCacheSize = 0;
+            }
+
             $optionValue = $attribute->getSource()->getIndexOptionText($optionId);
             if ($this->getFieldType($attributeId) == FieldInterface::FIELD_TYPE_BOOLEAN) {
                 $optionValue = null;
@@ -327,6 +347,7 @@ abstract class AbstractAttribute extends Mapping
                 }
             }
             $this->attributeOptionTextCache[$storeId][$attributeId][$optionId] = $optionValue;
+            $this->attributeOptionTextCacheSize++;
         }
 
         return $this->attributeOptionTextCache[$storeId][$attributeId][$optionId];
